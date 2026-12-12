@@ -2,7 +2,7 @@
 
 ![A synthetic walker, four camera exposures and a trace of the foreground knee angle](figures/gait-capture.svg)
 
-This runnable example illustrates how camera frames and motion samples can refer to the same instant in a stride. It accompanies an elder care home fall-detection research project at Toronto Rehab (UHN). The public implementation was written for this demonstration. It generates its own poses and timestamps. The clinical capture software, resident recordings and fall-detection model are outside this release.
+This example uses synthetic poses and timestamps to match camera frames with motion samples from the same instant in a stride. It illustrates a synchronization problem from a fall-detection study in an elder care home. The clinical capture software, resident recordings and fall-detection model are outside this release.
 
 ## Run it
 
