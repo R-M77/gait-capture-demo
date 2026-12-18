@@ -14,7 +14,7 @@ python render.py
 python -m unittest -v
 ```
 
-[Download the source ZIP](https://github.com/R-M77/gait-capture-demo/archive/refs/heads/main.zip) or clone the repository. The [MIT license](LICENSE) covers the code and generated diagrams.
+[Download the source ZIP](https://github.com/R-M77/gait-capture-demo/archive/refs/heads/main.zip) or clone the repository. The [MIT license](LICENSE) covers the code, synthetic examples, and generated diagrams.
 
 ## Use the timing example
 
@@ -29,6 +29,73 @@ list(match_frames([0, 9_900, 20_100], [0, 10_000], tolerance=500))
 ```
 
 Running the script prints four illustrative camera exposures against a synthetic 100 Hz signal. Redirect stdout to save the CSV. These rates and the plotted joint angle are choices for the demonstration. The original project's sensor rates and placement are not specified here.
+
+### Align timestamp CSVs
+
+Use `align` to check your own camera and sensor logs. Start with these two
+synthetic CSVs to see how the output represents ties and missing samples.
+
+```sh
+python sync.py align examples/camera.synthetic.csv examples/motion.synthetic.csv --tolerance-us 5000
+```
+
+```csv
+camera_us,motion_us,offset_us
+100,0,-100
+9900,10000,100
+15000,10000,-5000
+30000,,
+40200,40000,-200
+```
+
+Use UTF-8 CSVs with a `camera_us` column in the first file and a strictly
+increasing `motion_us` column in the second. Additional columns are allowed.
+Convert both timestamp columns to integer microseconds from a shared trigger
+before running the command. Run it once per camera to keep each stream separate.
+
+The output retains every camera timestamp in input order. The signed offset is
+the motion timestamp minus the camera timestamp. Matches at the tolerance
+boundary are accepted, and the earlier motion sample wins a tie. Blank motion
+and offset cells mark a missing match. A motion sample can match multiple frames.
+Malformed inputs exit with status 2 before writing a report.
+
+### Check coverage before processing a batch
+
+Use `check` to stop a batch when any camera exposure lacks a motion sample
+within tolerance. It uses the same matching rules as `align` and writes a
+JSON summary without the raw timestamps or extra CSV columns.
+
+```sh
+python sync.py check examples/camera.synthetic.csv examples/motion.synthetic.csv --tolerance-us 5000
+```
+
+The synthetic example intentionally exits **1**. The fourth exposure falls
+in a gap. Four other exposures match, but two share the same motion sample.
+
+```json
+{
+  "tolerance_us": 5000,
+  "matched_frames": 4,
+  "unmatched_frames": 1,
+  "first_unmatched_row": 4,
+  "distinct_motion_samples": 3,
+  "max_abs_offset_us": 5000
+}
+```
+
+The first unmatched row counts camera data rows starting at 1, skipping
+the header and empty lines. The maximum absolute offset covers matches
+only and is `null` if none matched.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Every supplied camera row matched. The first unmatched row is `null`. |
+| 1 | At least one row missed, including when the motion CSV has only a header. |
+| 2 | Invalid input or no camera rows. No JSON is written. |
+
+Use `align` to inspect individual offsets. A passing check only covers the
+frames present in the camera log. It cannot detect omitted exposures,
+calibrate independent clocks or establish that a tolerance suits your hardware.
 
 ## How the stride was checked
 

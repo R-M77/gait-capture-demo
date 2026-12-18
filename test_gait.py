@@ -1,5 +1,8 @@
+import json
 import math
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from xml.etree import ElementTree as ET
@@ -110,6 +113,103 @@ class PairingTest(unittest.TestCase):
                 list(match_frames([0], times, 0))
         with self.assertRaises(ValueError):
             list(match_frames([0], [0], -1))
+
+
+class TimingCliTest(unittest.TestCase):
+    def run_sync(self, *args):
+        root = Path(__file__).resolve().parent
+        return subprocess.run(
+            [sys.executable, str(root / "sync.py"), *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+
+    def test_synthetic_alignment_quickstart(self):
+        result = self.run_sync(
+            "align", "examples/camera.synthetic.csv", "examples/motion.synthetic.csv",
+            "--tolerance-us", "5000",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "camera_us,motion_us,offset_us\n"
+            "100,0,-100\n9900,10000,100\n15000,10000,-5000\n30000,,\n40200,40000,-200\n",
+        )
+
+    def test_check_reports_missing_frame_and_reused_sample(self):
+        result = self.run_sync(
+            "check", "examples/camera.synthetic.csv", "examples/motion.synthetic.csv",
+            "--tolerance-us", "5000",
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(json.loads(result.stdout), {
+            "tolerance_us": 5000, "matched_frames": 4, "unmatched_frames": 1,
+            "first_unmatched_row": 4, "distinct_motion_samples": 3, "max_abs_offset_us": 5000,
+        })
+
+    def test_check_exact_matches_with_reordered_and_repeated_frames(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "camera.csv"
+            path.write_text("camera_us\n20000\n0\n0\n", encoding="utf-8-sig")
+            result = self.run_sync(
+                "check", str(path), "examples/motion.synthetic.csv", "--tolerance-us", "0",
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "tolerance_us": 0, "matched_frames": 3, "unmatched_frames": 0,
+            "first_unmatched_row": None, "distinct_motion_samples": 2, "max_abs_offset_us": 0,
+        })
+
+    def test_check_missing_motion_and_empty_camera_are_distinct(self):
+        with TemporaryDirectory() as tmp:
+            camera = Path(tmp) / "camera.csv"
+            motion = Path(tmp) / "motion.csv"
+            motion.write_text("motion_us\n", encoding="utf-8")
+            camera.write_text("camera_us\n12\n14\n", encoding="utf-8")
+            args = ("check", str(camera), str(motion), "--tolerance-us", "100")
+            result = self.run_sync(*args)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {
+                "tolerance_us": 100, "matched_frames": 0, "unmatched_frames": 2,
+                "first_unmatched_row": 1, "distinct_motion_samples": 0, "max_abs_offset_us": None,
+            })
+            for rows in ("camera_us\n", "camera_us\n12\ninvalid\n"):
+                camera.write_text(rows, encoding="utf-8")
+                result = self.run_sync(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+
+    def test_demo_without_arguments_preserves_output(self):
+        result = self.run_sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "camera_us,motion_us,offset_us,knee_flexion_deg\n"
+            "0,0,0,7.00\n250000,250000,0,20.89\n500000,500000,0,26.33\n750000,750000,0,60.76\n",
+        )
+
+    def test_invalid_motion_file_produces_no_partial_report(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "motion.csv"
+            for csv_text, diagnostic in (
+                ("motion_us\n0\n20\n10\n", "increase strictly"),
+                ("motion_us\n0\n0\n", "increase strictly"),
+                ("motion_us\n0\n0.5\n", "expected integer microseconds"),
+                ("motion_us,seq\n0\n", "wrong number of fields"),
+                ("time\n0\n", "expected one motion_us column"),
+            ):
+                with self.subTest(csv_text=csv_text):
+                    path.write_text(csv_text, encoding="utf-8-sig")
+                    result = self.run_sync(
+                        "align", "examples/camera.synthetic.csv", str(path), "--tolerance-us", "5000",
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(diagnostic, result.stderr)
 
 
 if __name__ == "__main__":
